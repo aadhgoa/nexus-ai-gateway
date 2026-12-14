@@ -92,3 +92,14 @@ max-complexity = 10
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = []
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+]
