@@ -1,0 +1,45 @@
+default_language_version:
+  python: python3.12
+
+fail_fast: true
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=500"]
+        exclude: ^uv\.lock$
+
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: Ruff formatter
+        entry: uv run --frozen ruff format
+        language: system
+        types: [python]
+
+      - id: ruff-check
+        name: Ruff lint
+        entry: uv run --frozen ruff check --fix
+        language: system
+        types: [python]
+
+      - id: mypy
+        name: Mypy strict type checking
+        entry: uv run --frozen mypy app
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: bandit
+        name: Bandit security scan
+        entry: uv run --frozen bandit -c pyproject.toml -r app
+        language: system
+        pass_filenames: false
+        always_run: true
