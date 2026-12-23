@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 from pydantic import ValidationError
 
@@ -24,11 +26,28 @@ def test_model_profile_accepts_valid_definition() -> None:
         provider="openai",
         tier=ModelTier.SMALL,
         capabilities=frozenset({ModelCapability.TEXT, ModelCapability.TOOL_CALLING}),
+        cost_per_1m_tokens=Decimal("0.15"),
+        latency_ms=200,
     )
 
     assert profile.model_id == "gpt-4o-mini"
     assert profile.provider == "openai"
     assert profile.tier is ModelTier.SMALL
+    assert profile.cost_per_1m_tokens == Decimal("0.15")
+    assert profile.latency_ms == 200
+
+
+def test_model_profile_accepts_zero_cost_for_local_models() -> None:
+    profile = ModelProfile(
+        model_id="local-llama",
+        provider="ollama",
+        tier=ModelTier.SMALL,
+        capabilities=frozenset({ModelCapability.TEXT}),
+        cost_per_1m_tokens=Decimal("0"),
+        latency_ms=80,
+    )
+
+    assert profile.cost_per_1m_tokens == Decimal("0")
 
 
 def test_model_profile_is_immutable_and_forbids_extra_fields() -> None:
@@ -37,6 +56,8 @@ def test_model_profile_is_immutable_and_forbids_extra_fields() -> None:
         provider="openai",
         tier=ModelTier.SMALL,
         capabilities=frozenset({ModelCapability.TEXT}),
+        cost_per_1m_tokens=Decimal("0.15"),
+        latency_ms=200,
     )
 
     with pytest.raises(ValidationError):
@@ -48,6 +69,8 @@ def test_model_profile_is_immutable_and_forbids_extra_fields() -> None:
             provider="openai",
             tier=ModelTier.SMALL,
             capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=Decimal("0.15"),
+            latency_ms=200,
             unknown="value",  # type: ignore[call-arg]
         )
 
@@ -60,6 +83,8 @@ def test_model_profile_rejects_invalid_model_id(invalid_id: str) -> None:
             provider="openai",
             tier=ModelTier.SMALL,
             capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=Decimal("0.15"),
+            latency_ms=200,
         )
 
 
@@ -71,6 +96,8 @@ def test_model_profile_rejects_invalid_provider(invalid_provider: str) -> None:
             provider=invalid_provider,
             tier=ModelTier.SMALL,
             capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=Decimal("0.15"),
+            latency_ms=200,
         )
 
 
@@ -81,6 +108,37 @@ def test_model_profile_rejects_empty_capabilities() -> None:
             provider="openai",
             tier=ModelTier.SMALL,
             capabilities=frozenset(),
+            cost_per_1m_tokens=Decimal("0.15"),
+            latency_ms=200,
+        )
+
+
+@pytest.mark.parametrize(
+    "invalid_cost",
+    [Decimal("-0.01"), Decimal("NaN"), Decimal("Infinity")],
+)
+def test_model_profile_rejects_invalid_cost(invalid_cost: Decimal) -> None:
+    with pytest.raises(ValidationError):
+        ModelProfile(
+            model_id="gpt-4o-mini",
+            provider="openai",
+            tier=ModelTier.SMALL,
+            capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=invalid_cost,
+            latency_ms=200,
+        )
+
+
+@pytest.mark.parametrize("invalid_latency", [0, -10])
+def test_model_profile_rejects_non_positive_latency(invalid_latency: int) -> None:
+    with pytest.raises(ValidationError):
+        ModelProfile(
+            model_id="gpt-4o-mini",
+            provider="openai",
+            tier=ModelTier.SMALL,
+            capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=Decimal("0.15"),
+            latency_ms=invalid_latency,
         )
 
 

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 
 from app.routing.exceptions import (
@@ -24,12 +26,16 @@ def _registry() -> dict[str, ModelProfile]:
             provider="openai",
             tier=ModelTier.SMALL,
             capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=Decimal("0.15"),
+            latency_ms=150,
         ),
         ModelProfile(
             model_id="medium-vision",
             provider="openai",
             tier=ModelTier.MEDIUM,
             capabilities=frozenset({ModelCapability.TEXT, ModelCapability.VISION}),
+            cost_per_1m_tokens=Decimal("2.50"),
+            latency_ms=280,
         ),
         ModelProfile(
             model_id="large-reasoning",
@@ -42,12 +48,16 @@ def _registry() -> dict[str, ModelProfile]:
                     ModelCapability.REASONING,
                 }
             ),
+            cost_per_1m_tokens=Decimal("15.00"),
+            latency_ms=500,
         ),
         ModelProfile(
             model_id="secret-internal",
             provider="internal",
             tier=ModelTier.LARGE,
             capabilities=frozenset({ModelCapability.TEXT}),
+            cost_per_1m_tokens=Decimal("1.00"),
+            latency_ms=200,
         ),
     ]
     return {model.model_id: model for model in models}

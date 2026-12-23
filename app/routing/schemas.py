@@ -1,3 +1,4 @@
+from decimal import Decimal
 from enum import IntEnum, StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -57,6 +58,8 @@ class ModelProfile(BaseModel):
     provider: str
     tier: ModelTier
     capabilities: frozenset[ModelCapability] = Field(min_length=1)
+    cost_per_1m_tokens: Decimal = Field(ge=0, allow_inf_nan=False)
+    latency_ms: int = Field(gt=0)
 
     @field_validator("model_id")
     @classmethod
