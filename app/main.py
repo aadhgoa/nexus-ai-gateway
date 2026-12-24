@@ -6,6 +6,8 @@ from fastapi import FastAPI
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.observability.metrics import GatewayMetrics
+from app.observability.middleware import ObservabilityMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,8 @@ def create_application() -> FastAPI:
         lifespan=lifespan,
     )
 
+    application.state.metrics = GatewayMetrics()
+    application.add_middleware(ObservabilityMiddleware)
     application.include_router(api_router)
 
     return application
