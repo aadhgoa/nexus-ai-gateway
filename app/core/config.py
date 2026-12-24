@@ -10,10 +10,10 @@ class Settings(BaseSettings):
 
     API_V1_PREFIX: str = "/v1"
 
-    # Optional until database and Redis integration
-    # is implemented.
+    # Optional until database, Redis, and API-key auth are wired at runtime.
     DATABASE_URL: str | None = None
     REDIS_URL: str | None = None
+    API_KEY_PEPPER: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
