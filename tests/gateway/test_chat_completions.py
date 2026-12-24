@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 from app.auth.keys import generate_api_key
 from app.auth.models import ApiKey, Organization
 from app.auth.service import ApiKeyAuthService
+from app.budgets.ledger import BudgetLedger, InMemoryBudgetLedger
+from app.budgets.schemas import ReservationStatus
 from app.gateway.service import GatewayService
 from app.main import create_application
 from app.providers.exceptions import (
@@ -144,6 +146,7 @@ def _build_client(
     routing_enabled: bool = True,
     routing_strategy: RoutingStrategy = RoutingStrategy.COST_OPTIMIZED,
     limiter: RateLimiter | None = None,
+    budget_ledger: BudgetLedger | None = None,
 ) -> tuple[TestClient, str, ApiKey]:
     generated = generate_api_key(pepper=TEST_PEPPER)
     org = Organization(id=uuid.uuid4(), name="Acme", is_active=True)
@@ -179,6 +182,7 @@ def _build_client(
             ),
             deployments=_deployments(),
         ),
+        budget_ledger=budget_ledger,
     )
     return TestClient(app), generated.plaintext_key, record
 
@@ -345,3 +349,109 @@ def test_chat_completions_maps_non_retryable_provider_error_to_400() -> None:
     )
 
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_commits_actual_cost_on_success() -> None:
+    ledger = InMemoryBudgetLedger()
+    client, raw_key, record = _build_client(budget_ledger=ledger)
+    await ledger.set_limit(str(record.organization_id), 1_000)
+
+    response = client.post(
+        "/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {raw_key}",
+            "Idempotency-Key": "idem-success-1",
+        },
+        json={
+            "model": "small-text",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 100,
+        },
+    )
+
+    assert response.status_code == 200
+    # 6 total tokens * $0.15 / 1M = 0.0000009 USD -> ROUND_CEILING = 1 micro-USD.
+    assert response.json()["cost_micro_usd"] == 1
+    snapshot = await ledger.get_snapshot(str(record.organization_id))
+    assert snapshot.spent_micro_usd == 1
+    assert snapshot.reserved_micro_usd == 0
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_returns_402_when_budget_exceeded() -> None:
+    ledger = InMemoryBudgetLedger()
+    client, raw_key, record = _build_client(budget_ledger=ledger)
+    await ledger.set_limit(str(record.organization_id), 0)
+
+    response = client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {raw_key}"},
+        json={
+            "model": "small-text",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 100,
+        },
+    )
+
+    assert response.status_code == 402
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_releases_on_failure_and_holds_on_timeout() -> None:
+    ledger = InMemoryBudgetLedger()
+    fail_client, raw_key, record = _build_client(
+        outcomes={
+            "openai-primary": [ProviderRetryableError("503", status_code=503)],
+            "openai-secondary": [ProviderRetryableError("502", status_code=502)],
+        },
+        budget_ledger=ledger,
+    )
+    await ledger.set_limit(str(record.organization_id), 1_000)
+
+    fail_resp = fail_client.post(
+        "/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {raw_key}",
+            "Idempotency-Key": "idem-fail-502",
+        },
+        json={
+            "model": "small-text",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 100,
+        },
+    )
+    assert fail_resp.status_code == 502
+    assert (
+        await ledger.get_snapshot(str(record.organization_id))
+    ).reserved_micro_usd == 0
+
+    timeout_client, timeout_key, timeout_record = _build_client(
+        outcomes={
+            "openai-primary": [ProviderTimeoutError("timed out")],
+            "openai-secondary": [ProviderRetryableError("503", status_code=503)],
+        },
+        budget_ledger=ledger,
+    )
+    await ledger.set_limit(str(timeout_record.organization_id), 1_000)
+
+    timeout_resp = timeout_client.post(
+        "/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {timeout_key}",
+            "Idempotency-Key": "idem-timeout-504",
+        },
+        json={
+            "model": "small-text",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 100,
+        },
+    )
+    assert timeout_resp.status_code == 504
+    snap = await ledger.get_snapshot(str(timeout_record.organization_id))
+    assert snap.reserved_micro_usd > 0
+    assert snap.spent_micro_usd == 0
+    res_id = ledger._by_idempotency_key["idem-timeout-504"]
+    assert (
+        ledger._reservations[res_id].status is ReservationStatus.PENDING_RECONCILIATION
+    )

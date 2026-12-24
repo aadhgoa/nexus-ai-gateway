@@ -1,9 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 
 from app.auth.dependencies import require_api_key
 from app.auth.schemas import AuthenticatedApiKey
+from app.budgets.exceptions import BudgetExceededError, IdempotencyConflictError
 from app.gateway.schemas import ChatCompletionRequest, ChatCompletionResponse
 from app.gateway.service import GatewayService, RateLimitExceededError
 from app.providers.exceptions import (
@@ -45,11 +46,16 @@ async def chat_completions(
     response: Response,
     caller: Annotated[AuthenticatedApiKey, Depends(require_api_key)],
     gateway: Annotated[GatewayService, Depends(get_gateway_service)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ChatCompletionResponse:
     """Execute an authenticated, rate-limited, routed chat completion."""
 
     try:
-        result, rate_decision = await gateway.complete(caller, payload)
+        result, rate_decision = await gateway.complete(
+            caller,
+            payload,
+            idempotency_key=idempotency_key,
+        )
     except RateLimitExceededError as exc:
         retry_after = (
             exc.decision.retry_after if exc.decision.retry_after is not None else 1
@@ -83,6 +89,16 @@ async def chat_completions(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
+        ) from exc
+    except BudgetExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Insufficient budget for this request.",
+        ) from exc
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key was already used with different parameters.",
         ) from exc
     except NoDeploymentsAvailableError as exc:
         raise HTTPException(

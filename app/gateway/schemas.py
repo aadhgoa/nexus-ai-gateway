@@ -45,3 +45,4 @@ class ChatCompletionResponse(BaseModel):
     finish_reason: str | None = None
     usage: TokenUsage
     routing: GatewayRoutingMetadata
+    cost_micro_usd: int | None = Field(default=None, ge=0)
